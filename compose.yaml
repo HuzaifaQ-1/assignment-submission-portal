@@ -1,0 +1,27 @@
+name: csc418-final
+services:
+  portal:
+    build: .
+    image: ${PORTAL_IMAGE:-csc418-portal:local}
+    environment:
+      PORT: "3000"
+      DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:${HOST_PORT:-3000}:3000"
+    volumes:
+      - submissions:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+  tests:
+    profiles: ["test"]
+    image: ${PORTAL_IMAGE:-csc418-portal:local}
+    build: .
+    network_mode: none
+    command: ["npm", "run", "test:container"]
+volumes:
+  submissions:
+    name: ${PORTAL_VOLUME:-csc418-submissions}

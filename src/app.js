@@ -5,6 +5,12 @@ const { validateSubmission } = require('../public/validation');
 function createApp(store) {
   const app = express();
 
+  app.get('/health', (req, res) => {
+    const rows = store.readAll();
+    if (!Array.isArray(rows)) return res.sendStatus(503);
+    res.json({ status: 'ok' });
+  });
+
   app.use(express.json());
   app.use(express.static(path.join(__dirname, '..', 'public')));
 

@@ -1,181 +1,65 @@
-# Assignment Submission Portal
+# Assignment submission portal
 
-[![CI](https://github.com/HuzaifaQ-1/assignment-submission-portal/actions/workflows/ci.yml/badge.svg)](https://github.com/HuzaifaQ-1/assignment-submission-portal/actions/workflows/ci.yml)
+CSC418 DevOps Lab Final · FA23-BAI-004 · Huzaifa Qazi
 
-Students submit a link to their assignment. Every push to this repository is tested automatically, and the test results are delivered to a JSON file on the developer's own computer.
+The Node.js portal accepts a name, registration number, assignment title and HTTP(S) link. Visit [the local portal](http://localhost:3000). The application listens on `0.0.0.0` in the container, with the published port restricted to the local computer. `PORT` defaults to 3000. `DATA_DIR` contains `submissions.json` and defaults to the project's data directory.
 
-**Live demo:** https://huzaifaq-1.github.io/assignment-submission-portal/
+## Run with Docker
 
-## What is in this repository
+Use Docker Desktop in Linux container mode. Run each command in the repository root. Use one method at a time on port 3000. If the pipeline already manages the portal, run the manual demonstration on port 3001 with a separate volume instead.
 
-| Path | Purpose |
-|---|---|
-| `src/` | Express server, API and submission storage |
-| `public/` | The web page, including validation rules shared with the server |
-| `tests/` | Automated tests |
-| `receiver/` | Local HTTP receiver that saves `test-report.json` |
-| `scripts/` | Builds and sends the report, sends the email, builds the Pages demo |
-| `.github/workflows/ci.yml` | The CI pipeline |
-
-## Requirements
-
-- [Node.js](https://nodejs.org/) 20 or newer
-- Git
-
-Install the dependencies once:
-
-```bash
-npm install
+```sh
+docker build -t csc418-portal:local .
+docker run --rm --network none csc418-portal:local npm run test:container
+docker run -d --name csc418-manual -p 127.0.0.1:3000:3000 -e PORT=3000 -e DATA_DIR=/app/data -v csc418-submissions:/app/data csc418-portal:local
 ```
 
-## Run the application
+Submit a valid entry in the browser and note its ID at [/api/submissions](http://localhost:3000/api/submissions). Replace the container and check for the same ID.
 
-```bash
-npm start
+```sh
+docker rm -f csc418-manual
+docker run -d --name csc418-manual -p 127.0.0.1:3000:3000 -v csc418-submissions:/app/data csc418-portal:local
+curl http://localhost:3000/api/submissions
+docker rm -f csc418-manual
 ```
 
-Open http://localhost:3000. Submissions are saved in `data/submissions.json`.
+## Run with Compose
 
-## Run the tests
-
-```bash
-npm test
+```sh
+docker compose up -d --build --wait
+docker compose run --rm tests
+docker compose ps
+curl http://localhost:3000/health
 ```
 
-| Test | Expected result |
-|---|---|
-| Complete details and a valid submission URL | Saved and shown in the list |
-| Missing registration number | Rejected with a validation message |
-| Invalid submission URL | Rejected and not saved |
-| Unsafe `javascript:` link | Rejected and not saved |
-| Saved submissions after a restart | Still listed |
+Save another entry, then recreate the services.
 
-## Start the report receiver
-
-```bash
-npm run receiver
+```sh
+docker compose down
+docker compose up -d --wait
+curl http://localhost:3000/api/submissions
+docker volume ls --filter name=csc418-submissions
+docker volume inspect csc418-submissions
 ```
 
-The receiver listens on http://localhost:4000/report. Each report it accepts replaces `test-report.json` in the project folder, and a dated copy is kept in `report-history/`.
+Both methods mount the same named volume. Compose can warn that the volume was first created by Docker. A normal `down` preserves it. **Do not use `docker compose down -v` on the deployed project.** That option requests removal of declared named volumes and anonymous volumes, which can erase the submissions. Set `HOST_PORT` and `PORTAL_VOLUME` to override the defaults. Use a separate Compose project name for any parallel experiment.
 
-## How the results reach this computer
+## Test isolation
 
-A GitHub-hosted runner's `localhost` is the runner itself, so it cannot reach a receiver on this computer. This project uses a **self-hosted runner** instead: GitHub still starts the pipeline on every push, but the job runs on this computer, where `localhost` is the receiver.
+All five Jest/Supertest cases use a fresh temporary directory per test and remove it afterwards. They cover valid submission, missing registration number, invalid URL, unsafe protocol and persistence across an application restart. Neither container test mounts the submissions volume. The test service uses a profile so ordinary startup only launches the portal.
 
-```mermaid
-flowchart LR
-  A[git push] --> B[GitHub Actions]
-  B --> C[Self-hosted runner on this computer]
-  C --> D[Run tests]
-  D --> E[Build report]
-  E --> F[POST to localhost:4000/report]
-  F --> G[test-report.json]
-```
+## Jenkins and GitHub
 
-### Set up the runner (once)
+1. Use a trusted, exclusive Linux agent labeled `csc418-docker` with Git, Docker CLI, Buildx, Compose and access to the target Docker engine. Restrict who can change the repository and run work on this node. Docker socket access grants control of that engine.
+2. Enable Pipeline, Git, Credentials Binding, JUnit, Timestamper and Generic Webhook Trigger. Store a Docker Hub username and a write-enabled access token as `dockerhub-creds` in Jenkins. Keep the trigger token and webhook signing secret in secret-text credentials `csc418-trigger` and `csc418-webhook`.
+3. Create a Pipeline job named `CSC418-Final` using **Pipeline script from SCM**, Git, `https://github.com/HuzaifaQ-1/assignment-submission-portal.git`, branch `*/main`, script path `Jenkinsfile`.
+4. Configure Generic Webhook Trigger on the job using the trigger credential. Extract `PUSH_SHA` from `$.after` and `PUSH_REF` from `$.ref`. Disable payload logging. Route GitHub push events as JSON through the Smee channel with the webhook signing secret and TLS verification enabled. The local relay checks the HMAC and repository, then sends only the ref and SHA to the internal Jenkins trigger endpoint. Keep the relay, controller and agent running throughout the demonstration.
+5. The GitHub Actions workflow from the Mid project is manual. Jenkins starts on pushes without polling. A push builds its exact commit. Only main deploys and publishes.
 
-1. In the repository, open **Settings → Actions → Runners → New self-hosted runner** and choose **Windows x64**.
-2. Follow the download and configure commands on that page, adding `--labels lab-mid` to the `config.cmd` command.
+## Release checks
 
-The runner must have Node.js and Git available.
+Jenkins records Docker and Compose versions, builds a commit-tagged image, then tests it with Docker and Compose. JUnit XML is copied out before each temporary container is removed, even when tests fail. A failure stops subsequent stages before the live service changes. Compose deploys the tested tag without rebuilding and keeps the same volume.
 
-### Before pushing
+The [Docker Hub repository](https://hub.docker.com/r/huzaifa1001/assignment-submission-portal) uses the full commit SHA as the tag. The pipeline uses a temporary Docker configuration and sends the token through standard input. The final stage waits up to 90 seconds for Compose health, confirms the running image and requests both `/health` and `/`. An unhealthy service or a failed HTTP request fails the build.
 
-Keep both of these running:
-
-```bash
-npm run receiver
-```
-
-```bash
-run.cmd
-```
-
-`run.cmd` is started from the runner's own folder. If the runner is offline, a pushed revision waits in the queue and runs when the runner starts. If the receiver is off, the pipeline fails with an error saying that the report could not be delivered.
-
-## The pipeline
-
-Every push starts [`ci.yml`](.github/workflows/ci.yml):
-
-1. **Test and report** checks out the pushed revision, installs dependencies and runs the tests. A failed test fails this job. The report and email steps run whether the tests passed or failed.
-2. **Publish GitHub Pages demo** runs only for pushes to `main`, and only when the test job succeeded. A failing run skips it, so the previously published version stays online. The footer of the published page shows the commit it was built from.
-
-GitHub Pages cannot run a server, so the published demo saves submissions in the visitor's browser. It uses the same validation rules as the portal.
-
-## The test report
-
-```json
-{
-  "repository": "HuzaifaQ-1/assignment-submission-portal",
-  "branch": "main",
-  "commitSha": "4f1c2ab9e0d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3",
-  "pipelineRunId": "19283746501",
-  "pipelineRunUrl": "https://github.com/HuzaifaQ-1/assignment-submission-portal/actions/runs/19283746501",
-  "executedAt": "2026-11-09T10:15:30.000Z",
-  "tests": [
-    {
-      "name": "Invalid submission URL: rejected and not saved",
-      "result": "failed",
-      "failureMessage": "Expected: 400\nReceived: 201"
-    }
-  ],
-  "summary": {
-    "total": 5,
-    "passed": 4,
-    "failed": 1,
-    "status": "failed"
-  }
-}
-```
-
-If the tests cannot run at all, for example because a file has a syntax error, the report is still sent with a `failed` status and the reason.
-
-## Email report
-
-After each run the pipeline can email the report, with the commit, overall result, test counts and each test's result, and `test-report.json` attached. It is skipped until these repository secrets exist:
-
-| Secret | Value |
-|---|---|
-| `SMTP_USER` | Sending address, for example a Gmail address |
-| `SMTP_PASS` | Password for that account; for Gmail, an App Password |
-| `MAIL_TO` | Address that receives the report |
-
-Each command below asks for the value privately. Run the last one again to change the recipient.
-
-```bash
-gh secret set SMTP_USER
-```
-
-```bash
-gh secret set SMTP_PASS
-```
-
-```bash
-gh secret set MAIL_TO
-```
-
-The defaults are Gmail's server, `smtp.gmail.com` on port 465. For another provider, set the repository variables `SMTP_HOST` and `SMTP_PORT`.
-
-## Demonstrate pass, fail and fix
-
-With the receiver and runner running:
-
-1. **Pass:** push a working revision. The pipeline is green and `test-report.json` shows `"status": "passed"`.
-2. **Fail:** in `public/validation.js`, inside `isValidSubmissionUrl`, change `return false;` in the `catch` block to `return true;`, then commit and push. The test job is red, the Pages job is skipped and `test-report.json` shows the failed test.
-3. **Fix:** change it back to `return false;`, then commit and push. The pipeline is green again and `test-report.json` shows `"status": "passed"`.
-
-## Settings
-
-| Environment variable | Default | Used by |
-|---|---|---|
-| `PORT` | `3000` | Portal |
-| `DATA_FILE` | `data/submissions.json` | Portal |
-| `RECEIVER_PORT` | `4000` | Receiver |
-| `REPORT_FILE` | `test-report.json` | Receiver |
-| `REPORT_URL` | `http://127.0.0.1:4000/report` | Pipeline report step |
-
-## Security notes
-
-- The receiver and the portal listen on `127.0.0.1` only, so other computers cannot reach them.
-- The pipeline runs on `push` only, and the repository requires a maintainer's approval before workflows from outside contributors can run. Pull requests from strangers therefore cannot run code on the self-hosted runner.
-- Email credentials are kept in GitHub Actions secrets and are never stored in the code.
+For the live demonstration, compare a passing push, a deliberately incorrect validation message and its correction. Save an entry after the first deployment. Check the record ID and container ID after the failed build, then confirm the same record in the replacement container. The local [Jenkins job](http://localhost:8080/job/CSC418-Final/) retains the stage results and test reports.

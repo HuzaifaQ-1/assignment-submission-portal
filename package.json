@@ -11,14 +11,20 @@
     "start": "node src/server.js",
     "test": "jest",
     "test:ci": "jest --ci --json --outputFile=test-results.json",
-    "receiver": "node receiver/server.js"
+    "receiver": "node receiver/server.js",
+    "test:container": "jest --ci --runInBand --reporters=default --reporters=jest-junit"
   },
   "dependencies": {
     "express": "^5.3.0"
   },
   "devDependencies": {
     "jest": "^30.5.2",
+    "jest-junit": "^17.0.0",
     "nodemailer": "^10.4.0",
     "supertest": "^7.3.2"
+  },
+  "jest-junit": {
+    "outputDirectory": "/tmp",
+    "outputName": "junit.xml"
   }
 }
