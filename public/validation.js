@@ -34,7 +34,7 @@
 
     const errors = {};
     if (!submission.name) errors.name = 'Name is required.';
-    if (!submission.registrationNumber) errors.registrationNumber = 'Registration number is required.';
+    if (!submission.registrationNumber) errors.registrationNumber = 'Registration details missing.';
     if (!submission.assignmentTitle) errors.assignmentTitle = 'Assignment title is required.';
     if (!submission.submissionUrl) {
       errors.submissionUrl = 'Submission URL is required.';
